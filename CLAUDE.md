@@ -41,7 +41,7 @@ the published artifact.
 |---|---|---|
 | CSS | 1–180 | Theme tokens (light and dark), `--p0..--p3` path colours, `--electron`, `--used` (grey ghosts). Mode visibility: `body[data-mode]` with `.edit-only/.solve-only/.try-only`. `[hidden]{display:none!important}` is required for self-hosting. |
 | HTML | 180–300 | Header with the Edit/Solve/Try switch; board (`.board-wrap` is a square made with `padding-bottom:100%`, not `aspect-ratio`, for Safari; the SVG is positioned absolutely inside it); try panel; sidebar with the solution steps (`#result-panel`), Level panel and Solve panel. |
-| `<script id="engine-src">` | ~302–800 | **Engine and solver.** Runs on the page (try mode, playback) and as the solver's Web Worker (built from this script's text through a Blob). Wrapped in `const Engine = (() => {…})()`; exports `OFF, DK, makeEngine, solve, solveSplit`. |
+| `<script id="engine-src">` | ~302–800 | **Engine and solver.** Runs on the page (try mode, playback) and as the solver's Web Worker (built from this script's text through a Blob). Wrapped in `const Engine = (() => {…})()`; exports `OFF, DK, makeEngine, solve, solveSplit, solveLevel`. |
 | Main script | ~800–end | Level text ↔ model, drawing, editor, solve UI, try mode, wiring. |
 
 ### Engine (`makeEngine(L)`)
@@ -107,9 +107,10 @@ starts, in reading order), and `maxLen, limit`.
 ### Split solver (`solveSplit(L, opt)`), for several starts
 
 The joint search above grows as the product of every start's choices, so
-late multi-start levels ran out of memory. The worker runs `solve()` for up
-to 5 s / 300k states first (it proves the fastest answer on easy levels),
-then `solveSplit()` within the page's "Time limit" input (default 180 s). Its answers are
+late multi-start levels ran out of memory. `solveLevel()` (what the worker
+and `tools/solve.js` run) tries `solve()` for up to 5 s / 300k states first
+(it proves the fastest answer on easy levels), then `solveSplit()` within the
+page's "Time limit" input (default 180 s). Its answers are
 valid (they replay to a win) but **not proven fastest**; the page says so.
 
 - **Worlds:** each start is planned alone (`plan()`, an A* over time steps)
@@ -174,7 +175,30 @@ serialize with `start=`/`exit=` lines, so older texts round-trip unchanged.
 
 ## Testing
 
-There's no test suite. Test in the **built-in browser pane**:
+**Batch regression test (Node, no browser):**
+
+```bash
+node tools/solve.js --samples levels --expect tools/expected.json
+```
+
+`tools/solve.js` loads the engine script and the level code (`const VAL`
+up to the drawing comment: `parseLevel`, `buildLevel`, `SAMPLES`) straight
+out of `web/index.html`, runs `Engine.solveLevel` on each level, and checks
+that every answer replays to a win. Against a baseline, exact answers must
+keep the same paths; split answers only fail when they get slower (faster
+ones print BETTER). It exits 1 on a change or failure. `--save FILE` writes
+a new baseline; `--help` lists the options. Keep that extraction working if
+you move that code: the tool fails with a message saying what it looked for.
+- `tools/expected.json` covers the samples and `levels/`. After an intended
+  change, check the differences, then rerun with `--save tools/expected.json`.
+- Private levels: run them from a folder outside the repo with a baseline
+  saved there too (`--save ~/somewhere/expected.json`), or pipe one in with
+  `-`, which writes nothing. Never add them to `tools/expected.json`.
+- Split searches are time-limited, so their results can vary between runs
+  and machines; give long runs more memory with
+  `node --max-old-space-size=8192 tools/solve.js …`.
+
+**In the browser pane** (UI, workers, or poking at internals):
 1. `navigate` to `file:///Users/chenyifeng/Documents/sokobond%20express%20solver/web/index.html`.
 2. Wait about 300 ms; running JS too early reports `parseLevel is not defined`.
 3. Run JS:
@@ -187,8 +211,9 @@ const G = Engine.makeEngine(L); const sim = G.simulate(r.full);
 G.isWin(sim.frames.at(-1));                   // a solver answer must replay to a win
 ```
 
-- **Regression check:** solve every entry of `SAMPLES` and compare with the
-  paths below. Any change means behaviour changed.
+- **Regression check:** `tools/solve.js` (above) does this. By hand: solve
+  every entry of `SAMPLES` and compare with the paths below. Any change
+  means behaviour changed.
   - Water `RRR`
   - Two corners `RDDRRRU`
   - Ammonia `DRUURRURRDDDDRR`
@@ -250,6 +275,5 @@ G.isWin(sim.frames.at(-1));                   // a solver answer must replay to 
   - A clearer selected-path highlight.
   - A rotator preview when hovering a move.
   - Show why the solver found nothing (which prune ended each branch).
-- **Levels:** importing the owner's level files with "Open file…" already
-  works; batch-solving a folder would help regression testing (keep private
-  levels local).
+- **Levels:** `tools/solve.js` could run levels in parallel (one Node
+  process per level) to make a full folder of late levels quicker.

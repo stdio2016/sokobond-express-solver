@@ -1,0 +1,173 @@
+{
+ "sample: Water (straight line)": {
+  "type": "done",
+  "moves": 3,
+  "ticks": 4,
+  "paths": [
+   "RRR"
+  ],
+  "split": false
+ },
+ "sample: Two corners": {
+  "type": "done",
+  "moves": 7,
+  "ticks": 8,
+  "paths": [
+   "RDDRRRU"
+  ],
+  "split": false
+ },
+ "sample: Ammonia (15 moves)": {
+  "type": "done",
+  "moves": 15,
+  "ticks": 15,
+  "paths": [
+   "DRUURRURRDDDDRR"
+  ],
+  "split": false
+ },
+ "sample: Small starter": {
+  "type": "done",
+  "moves": 6,
+  "ticks": 6,
+  "paths": [
+   "URRRDR"
+  ],
+  "split": false
+ },
+ "sample: Oxygen ion": {
+  "type": "done",
+  "moves": 8,
+  "ticks": 8,
+  "paths": [
+   "DDRRRRRR"
+  ],
+  "split": false
+ },
+ "sample: Hydrogen over a hole": {
+  "type": "done",
+  "moves": 5,
+  "ticks": 5,
+  "paths": [
+   "RRDRR"
+  ],
+  "split": false
+ },
+ "sample: Electron over a hole": {
+  "type": "done",
+  "moves": 12,
+  "ticks": 12,
+  "paths": [
+   "RDRRRUURRRDR"
+  ],
+  "split": false
+ },
+ "sample: Double charge": {
+  "type": "done",
+  "moves": 10,
+  "ticks": 11,
+  "paths": [
+   "URDDRURRRR"
+  ],
+  "split": false
+ },
+ "sample: Crossing": {
+  "type": "done",
+  "moves": 12,
+  "ticks": 12,
+  "paths": [
+   "RRRRUULLDDDD"
+  ],
+  "split": false
+ },
+ "sample: Loop": {
+  "type": "done",
+  "moves": 8,
+  "ticks": 8,
+  "paths": [
+   "ULDDRRUL"
+  ],
+  "split": false
+ },
+ "sample: Rotator": {
+  "type": "done",
+  "moves": 6,
+  "ticks": 6,
+  "paths": [
+   "RDDRRR"
+  ],
+  "split": false
+ },
+ "levels/official/alpha-1.txt": {
+  "type": "done",
+  "moves": 3,
+  "ticks": 4,
+  "paths": [
+   "DDD"
+  ],
+  "split": false
+ },
+ "levels/official/alpha-2.txt": {
+  "type": "done",
+  "moves": 6,
+  "ticks": 7,
+  "paths": [
+   "RURDRR"
+  ],
+  "split": false
+ },
+ "levels/official/alpha-3.txt": {
+  "type": "done",
+  "moves": 14,
+  "ticks": 15,
+  "paths": [
+   "URRDDLDLLLLUUL"
+  ],
+  "split": false
+ },
+ "levels/official/alpha-4.txt": {
+  "type": "done",
+  "moves": 21,
+  "ticks": 22,
+  "paths": [
+   "LDDLUUUURRRDRDDRDDLLD"
+  ],
+  "split": false
+ },
+ "levels/official/alpha-5.txt": {
+  "type": "done",
+  "moves": 23,
+  "ticks": 24,
+  "paths": [
+   "RUURRDLDDLDDRRDLLLLUURD"
+  ],
+  "split": false
+ },
+ "levels/official/beta-1.txt": {
+  "type": "done",
+  "moves": 17,
+  "ticks": 18,
+  "paths": [
+   "DLLLLLLURUURRDDLU"
+  ],
+  "split": false
+ },
+ "levels/official/beta-2.txt": {
+  "type": "done",
+  "moves": 19,
+  "ticks": 20,
+  "paths": [
+   "ULLUURRDRRRDDRRUULU"
+  ],
+  "split": false
+ },
+ "levels/water.txt": {
+  "type": "done",
+  "moves": 4,
+  "ticks": 4,
+  "paths": [
+   "RRRR"
+  ],
+  "split": false
+ }
+}

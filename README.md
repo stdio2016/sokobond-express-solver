@@ -108,6 +108,21 @@ several starts move together. The rules were worked out by playing the
 game, so if the solver disagrees with the game, please open an issue with
 the level and the moves.
 
+## Regression tests
+
+`tools/solve.js` solves levels from the command line with the engine taken
+straight out of `web/index.html` (needs Node.js), and checks that every
+answer replays to a win:
+
+```bash
+node tools/solve.js --samples levels --expect tools/expected.json
+```
+
+It solves the built-in samples and every `.txt` file under `levels/`, and
+compares them with the saved results. It exits with an error if any answer
+changed. Run `node tools/solve.js --help` for the options, such as `--save`
+to write a new baseline and `-` to solve one level from stdin.
+
 ## Repository
 
 - `web/index.html`: the whole app (engine, solver and interface), no build
@@ -115,6 +130,7 @@ the level and the moves.
 - `gamerule.md`: the game rules.
 - `levels/`: example levels as text.
 - `docs/`: screenshots for this README.
+- `tools/solve.js`: a command-line batch solver for regression tests.
 - `CLAUDE.md`: notes for developers on how the engine and solver work.
 
 Sokobond Express is a game by Draknek & Friends. This is an unofficial

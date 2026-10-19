@@ -1887,24 +1887,27 @@ function solveSplit(L, opt = {}) {
   return best ? result(best.full) : { type: hitLimit ? "limit" : "none", nodes, split: true, planned, plannedStates, responds, respondStates };
 }
 
-return { OFF, DK, makeEngine, solve, solveSplit };
+// What the page runs: one start is solved exactly. Several starts get a short
+// exact search first (it proves the fastest answer on easy levels), then the
+// split search if that runs out of states.
+const QUICK_STATES = 300000, QUICK_MS = 5000;
+function solveLevel(L, hooks = {}) {
+  const res = solve(L.players > 1 ? { ...L, limit: Math.min(L.limit, QUICK_STATES), deadline: Date.now() + QUICK_MS } : L);
+  if (L.players === 1 || res.type !== "limit") return res;
+  return solveSplit(L, { timeLimit: L.timeLimit * 1000, progress: hooks.progress, onBest: hooks.onBest });
+}
+
+return { OFF, DK, makeEngine, solve, solveSplit, solveLevel };
 })();
 
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {
-  // Several starts: a short exact search first (it proves the fastest answer
-  // on easy levels), then the split search if that runs out of states.
-  const QUICK_STATES = 300000, QUICK_MS = 5000;
   self.onmessage = (e) => {
     const t0 = performance.now(), L = e.data;
     try {
-      let res = Engine.solve(L.players > 1 ? { ...L, limit: Math.min(L.limit, QUICK_STATES), deadline: Date.now() + QUICK_MS } : L);
-      if (L.players > 1 && res.type === "limit") {
-        res = Engine.solveSplit(L, {
-          timeLimit: L.timeLimit * 1000,
-          progress: (nodes, best) => self.postMessage({ type: "progress", split: true, nodes, best }),
-          onBest: (r) => self.postMessage({ ...r, type: "best", ms: Math.round(performance.now() - t0) }),
-        });
-      }
+      const res = Engine.solveLevel(L, {
+        progress: (nodes, best) => self.postMessage({ type: "progress", split: true, nodes, best }),
+        onBest: (r) => self.postMessage({ ...r, type: "best", ms: Math.round(performance.now() - t0) }),
+      });
       res.ms = Math.round(performance.now() - t0);
       self.postMessage(res);
     } catch (err) {

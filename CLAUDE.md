@@ -131,14 +131,25 @@ valid (they replay to a win) but **not proven fastest**; the page says so.
   what separate worlds can't, like making a bond ambiguous on purpose
   (Omega-o6) or one loop going around another (Omega-h6). Its wins enter the
   queue as finished nodes.
-- **Starting points:** when there are at most 64 ways to share the loose
-  atoms out between the starts (each share must be able to complete its
+- **What holds in every solution** (`baseSpec`): atoms that bond at the very
+  start belong to that start (`owned`) and are never shared out. A start only
+  gets exits its molecule can fit on (`exitFits`: rigid starting shape inside
+  the level, and room for the bonds still to make; skipped with rotators), as
+  part of some assignment of every start to its own exit that doesn't force
+  more pairs of paths to cross than there are crossings (`exitsUntangle`,
+  from where the ends sit along the open tiles' outer edge, `edgeAt`).
+- **Starting points:** when the ways to share the loose atoms out between the
+  starts can be listed (at most 2000; each share must be able to complete its
   molecule, `completes`), each share is its own starting point with every
   atom owned, so no world holds atoms it won't take, plus an "open" one
   where any start may take any atom and ownership is settled clash by clash
   (it often finds a first answer fastest, so it gets a head start and stops
-  taking turns after 100k states without an answer). With more shares
-  (Omega-99) only the open one.
+  taking turns after 100k states without an answer). With more shares only
+  the open one.
+- **Many shares** (`many`, over 64; Omega-99 has 280): plans skip the exact
+  searches and start on small budgets. A share whose plans run out waits with
+  a 4x budget behind the untried ones, and shares with slower plans get fewer
+  turns. Running out of budget never means "no plan".
 - **Order:** each starting point has three queues over its nodes, popped in
   turn: fewest time steps; fewest clashes plus tile bans; and a dive (newest
   clash's first branch). Each pop goes to the starting point that has used
@@ -156,6 +167,10 @@ valid (they replay to a win) but **not proven fastest**; the page says so.
 - **Debugging:** `opt.debug` receives the internals (`plan`, `respond`,
   `conflict`, `world`, `stats`); `opt.noSearch` stops before searching;
   `opt.log`/`opt.planLog` trace nodes and plans.
+
+**Fast mode** (the page's checkbox, `L.fast`, `--fast` in `tools/solve.js`):
+the exact search gets 1 s instead of 5, and the split search returns its first
+answer (`opt.first`) instead of looking for faster ones.
 
 ### Level text format
 
@@ -252,8 +267,8 @@ G.isWin(sim.frames.at(-1));                   // a solver answer must replay to 
   Sokobond's behaviour: if two bond routes disagree the bond would tear and
   the move is refused ("torn"); a 4-ring around a rotator turns as a whole
   (see `gamerule.md`).
-- **Untested:** 3- or 4-start levels. The split solver hasn't solved
-  Omega-99 (4 starts, ten H) yet. Omega-n5 takes about a minute (Node): its
+- **Several starts:** Omega-99 (4 starts, ten H) solves in 32 time steps,
+  first found after about 6 s (Node); not yet confirmed in the game. Omega-n5 takes about a minute (Node): its
   plans wall in each other's forced first steps, which is only learned a
   tile ban at a time, and one O²⁺ plan needs ~170k states. A* dominance lists
   get long there (the check dominates plan time); capping them was tried and
@@ -265,9 +280,6 @@ G.isWin(sim.frames.at(-1));                   // a solver answer must replay to 
   - The state `key` is a long string built on every step. A compact hash or
     typed-array key would help.
   - `react()` allocates Maps and Sets on every step.
-  - Split solver: with more than 64 shares only the open starting point
-    runs, and branching on ownership one atom at a time is slow with many
-    atoms (Omega-99 has ten H). Sharing by groups of atoms might help.
   - States hold full arrays and a key string; memory limits the plan and
     respond searches more than time does.
 - **UI:**

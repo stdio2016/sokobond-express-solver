@@ -23,13 +23,15 @@ Options:
   --save FILE        write the results as a baseline
   --time-limit S     split solver time limit in seconds (default 180)
   --limit N          state limit (default 3000000)
+  --fast             fast mode: stop at the first solution (several starts); answers
+                     can be slower than a baseline saved without it
   --max-len N        max time steps, 0 = none (default 0)
   --page FILE        page to load the engine from (default web/index.html)
   --quiet            print only changes and failures
   -h, --help         show this help`;
 
 function parseArgs(argv) {
-  const o = { inputs: [], samples: false, expect: null, save: null, timeLimit: 180, limit: 3000000, maxLen: 0,
+  const o = { inputs: [], samples: false, expect: null, save: null, timeLimit: 180, fast: false, limit: 3000000, maxLen: 0,
     page: path.join(__dirname, "..", "web", "index.html"), quiet: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], next = () => {
@@ -41,6 +43,7 @@ function parseArgs(argv) {
     else if (a === "--expect") o.expect = next();
     else if (a === "--save") o.save = next();
     else if (a === "--time-limit") o.timeLimit = +next();
+    else if (a === "--fast") o.fast = true;
     else if (a === "--limit") o.limit = +next();
     else if (a === "--max-len") o.maxLen = +next();
     else if (a === "--page") o.page = next();
@@ -67,7 +70,7 @@ function loadPage(file, inputs) {
   // buildLevel, SAMPLES). buildLevel reads the solve inputs from the page.
   const a = html.indexOf("const VAL = "), b = html.indexOf("/* ---------- drawing ---------- */");
   if (a < 0 || b < a) fail(`Can't find the level code in ${file} (looked for "const VAL = " and the drawing comment).`);
-  const document = { getElementById: (id) => ({ value: String(inputs[id] ?? "") }) };
+  const document = { getElementById: (id) => ({ value: String(inputs[id] ?? ""), checked: !!inputs[id] }) };
   const Level = new Function("document", "Engine",
     `"use strict";\n${html.slice(a, b)}\nreturn { SAMPLES, build(text) { M = parseLevel(text); return buildLevel(); } };`)(document, Engine);
   return { Engine, Level };
@@ -128,7 +131,7 @@ function describe(r) {
 
 function main() {
   const o = parseArgs(process.argv.slice(2));
-  const { Engine, Level } = loadPage(o.page, { maxLen: o.maxLen, limit: o.limit, timeLimit: o.timeLimit });
+  const { Engine, Level } = loadPage(o.page, { maxLen: o.maxLen, limit: o.limit, timeLimit: o.timeLimit, fast: o.fast });
 
   const jobs = [];
   if (o.samples) for (const s of Level.SAMPLES) jobs.push({ name: `sample: ${s.name}`, text: s.text });

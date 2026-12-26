@@ -50,6 +50,9 @@ the fastest one, and the page says so. Set how long it may search with
 **Time limit, several starts**. **Stop** keeps the best solution found so
 far.
 
+Turn on **Fast mode** to stop at the first solution found instead of
+looking for a faster one.
+
 ### Try
 
 Draw a path from each start with the arrow keys (or WASD), by clicking

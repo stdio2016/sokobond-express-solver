@@ -137,6 +137,8 @@ body[data-mode="try"] #board { top: 0; left: 0; width: 100%; height: 100%; }
 .field { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .field input, .field select { border: 1px solid var(--line); background: var(--bg); border-radius: 7px; padding: 5px 8px; min-height: 32px; color: var(--ink); }
 .field input[type=number] { width: 72px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; flex: none; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }
 .check input { margin-top: 3px; accent-color: var(--accent); }
 textarea { width: 100%; min-height: 170px; resize: vertical; font-family: var(--mono); font-size: 14px; line-height: 1.35; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 10px; color: var(--ink); tab-size: 4; }
@@ -289,6 +291,7 @@ body[data-mode="try"] .layout { grid-template-columns: minmax(0, 1fr); max-width
           <label class="field" for="limit">State limit <input type="number" id="limit" min="10000" step="100000" value="3000000" style="width:110px"></label>
           <label class="field" for="timeLimit">Time limit, several starts (s) <input type="number" id="timeLimit" min="5" value="180"></label>
         </div>
+        <label class="check" for="fast"><input type="checkbox" id="fast"> Fast mode: stop at the first solution (several starts)</label>
         <div class="row">
           <button class="btn primary" id="solve">Solve again</button>
           <button class="btn" id="cancel" hidden>Stop</button>
@@ -1230,6 +1233,9 @@ function solveSplit(L, opt = {}) {
     };
   }
 
+  // Set when there are many ways to share the atoms out (see below): plans then
+  // skip the exact searches, which use up most of the time.
+  let many = false;
   // Shortest plan for start m under spec (a single-molecule search, like solve()).
   // Among the plans with the fewest time steps, it prefers the one sharing the
   // fewest tiles with `avoid` (the other starts' current paths).
@@ -1353,7 +1359,7 @@ function solveSplit(L, opt = {}) {
     const cap = Math.min(capTicks(), L.maxLen || Infinity);
     // Plain A* first (the shortest plan). If it runs out of states, weight the
     // estimate: that finds a plan with far fewer states, maybe a little longer.
-    for (const [wt, lim] of opt.tries || (retry ? [[3, budget]] : [[1, Math.min(25000, budget)], [1.5, Math.min(60000, budget)], [3, budget]])) {
+    for (const [wt, lim] of opt.tries || (retry || many ? [[3, budget]] : [[1, Math.min(25000, budget)], [1.5, Math.min(60000, budget)], [3, budget]])) {
       const r = astar(wt, lim);
       if (r === "limit") continue;
       return r === null ? null : finishPlan(m, w, r, spec);
@@ -1543,7 +1549,7 @@ function solveSplit(L, opt = {}) {
     for (let k = 0; k < NB; k++) if ((GJ.visited0 >> BigInt(k)) & 1n) v0[k >> 5] |= 1 << (k & 31);
     let taken = 0;
     for (const pl of plans) if (pl.m !== m) { for (const k of pl.tiles) v0[k >> 5] |= 1 << (k & 31); taken |= 1 << pl.exit; }
-    const limit = opt.respondLimit || 300000;
+    const limit = respondLimit;
     const cap = Math.min(capTicks(), L.maxLen || Infinity);
     // A* again: the bound is what this molecule still needs (makeBound(),
     // counting every loose atom as one it might take), or the moves another
@@ -1708,6 +1714,99 @@ function solveSplit(L, opt = {}) {
   // Search: nodes ordered by time steps (the slowest plan), then by how many
   // tiles the plans share.
   const blankSpec = () => ({ forbid: new Set(), req: new Set(), caps: L.electrons.map((e) => e.n), tileBan: new Set(), exitBan: new Set(), cons: [] });
+  // Atoms that bond at the very start belong to that start in every solution.
+  const owned = new Map();
+  for (const y of loose) if (GJ.start.mid[y] >= 0) owned.set(y, GJ.start.mid[y]);
+  // Whether start m's molecule could end on exit e. Without rotators its shape
+  // is rigid, so the atoms it has at the start must be inside the level there,
+  // and each one with bonds left to make needs enough tiles beside it for them.
+  function exitFits(m, e) {
+    if (GJ.rot.size) return true;
+    const s = GJ.start, shift = GJ.exits[e] - s.pos[m];
+    for (let i = 0; i < n; i++) {
+      if (s.mid[i] !== m) continue;
+      if (!GJ.tiles.has(s.pos[i] + shift)) return false;
+      const open = s.free[i] + s.charge[i];
+      if (!open) continue;
+      let room = 0;
+      for (const d of DK) {
+        const p = s.pos[i] + OFF[d];
+        if (GJ.tiles.has(p + shift) && !s.bonds.some(([a, b]) => (a === i && s.pos[b] === p) || (b === i && s.pos[a] === p))) room++;
+      }
+      // One neighbour (a loose atom, or the start itself) takes at most its valence.
+      let most = i === m ? 0 : L.valence[m];
+      for (const y of loose) if (y !== i) most = Math.max(most, L.valence[y]);
+      if (room * Math.min(open, most) < open) return false;
+    }
+    return true;
+  }
+  // Where each path enters and leaves the open tiles, as places along their
+  // outer edge (undefined when it isn't on the edge, or not the only way).
+  // Two paths whose ends alternate along one edge have to cross somewhere, and
+  // each crossing tile lets only one pair of paths cross.
+  const edgeAt = (() => {
+    const ends = new Set([...L.pos.slice(0, P), ...GJ.exits]);
+    const open = new Set(L.tiles.filter((p) => !blocked.includes(p) && !ends.has(p)));
+    const CW = ["U", "R", "D", "L"], place = new Map(), edgeSeen = new Set();
+    // Walk the outer edge of each group of open tiles, clockwise, from its
+    // topmost tile's top side. A place is a tile and a side: "p|d".
+    const grouped = new Set();
+    let group = 0;
+    for (const p0 of [...open].sort((a, b) => a - b)) {
+      if (grouped.has(p0)) continue;
+      const st = [p0];
+      grouped.add(p0);
+      while (st.length) { const p = st.pop(); for (const d of DK) { const q = p + OFF[d]; if (open.has(q) && !grouped.has(q)) { grouped.add(q); st.push(q); } } }
+      let p = p0, d = 0, k = 0;
+      do {
+        place.set(p + "|" + CW[d], { group, k: k++ });
+        const ahead = p + OFF[CW[(d + 1) % 4]], corner = ahead + OFF[CW[d]];
+        if (!open.has(ahead)) d = (d + 1) % 4;                    // round this tile's corner
+        else if (!open.has(corner)) p = ahead;                    // straight on
+        else { p = corner; d = (d + 3) % 4; }                     // into an inner corner
+      } while (p !== p0 || d !== 0);
+      group++;
+    }
+    const only = (cell, dir, out) => {
+      const at = (dir ? [dir] : DK).map((d) => (out ? [cell + OFF[d], OPP[d]] : [cell - OFF[d], d])).filter(([q]) => open.has(q) || ends.has(q));
+      return at.length === 1 ? place.get(at[0][0] + "|" + at[0][1]) : undefined;
+    };
+    return { start: L.pos.slice(0, P).map((p, m) => only(p, L.startDirs[m], true)), exit: GJ.exits.map((p, e) => only(p, L.exitDirs[e], false)) };
+  })();
+  // Whether starts 0..P-1 can use these exits without more pairs of paths
+  // having to cross than there are crossings.
+  function exitsUntangle(pick) {
+    const chords = [];
+    pick.forEach((e, m) => {
+      const a = edgeAt.start[m], b = edgeAt.exit[e];
+      if (a && b && a.group === b.group) chords.push([a.group, Math.min(a.k, b.k), Math.max(a.k, b.k)]);
+    });
+    let must = 0;
+    chords.forEach(([g, a, b], i) => {
+      for (const [g2, c, d] of chords.slice(i + 1)) {
+        if (g !== g2 || a === c || a === d || b === c || b === d) continue;
+        if ((a < c && c < b) !== (a < d && d < b)) must++;
+      }
+    });
+    return must <= L.crossings.length;
+  }
+  // The exits each start uses in some way of giving every start its own exit.
+  const exitUse = Array.from({ length: P }, () => new Set());
+  {
+    const pick = [];
+    const go = (m) => {
+      if (m === P) { if (exitsUntangle(pick)) pick.forEach((e, k) => exitUse[k].add(e)); return; }
+      for (let e = 0; e < GJ.exits.length; e++) if (!pick.includes(e) && exitFits(m, e)) { pick.push(e); go(m + 1); pick.pop(); }
+    };
+    go(0);
+  }
+  // Where every plan for start m begins: only what holds in all solutions.
+  const baseSpec = (m) => {
+    const sp = blankSpec();
+    for (const [y, o] of owned) (o === m ? sp.req : sp.forbid).add(y);
+    GJ.exits.forEach((_, e) => { if (!exitUse[m].has(e)) sp.exitBan.add(e); });
+    return sp;
+  };
   const avoidOf = (plans, m) => {
     const a = new Set();
     for (const pl of plans) if (pl && pl.m !== m) { for (const k of pl.tiles) a.add(k); a.add(-2 - pl.exit); }
@@ -1738,12 +1837,16 @@ function solveSplit(L, opt = {}) {
   const push = (node) => { for (const h of rootOf(node.root).q) h.push(node); };
   const useless = (node) => node.taken || (best && node.cost >= best.ticks);
   const live = (R) => { const h = R.q[0]; while (h.size() && useless(h.items()[0])) h.pop(); return h.size() > 0; };
-  let family = 0;
+  let family = 0, fastest = Infinity;
   const pop = () => {
     for (;;) {
       let R = null;
       // The open start stops taking turns after 100k states without an answer.
-      const load = (x) => (x === roots.get(-1) && x.work > 100000 && !best ? x.work + 1e9 : x.work);
+      // With many shares, each time step a share's plans need beyond the fastest share's counts as work too.
+      const load = (x) => {
+        if (x === roots.get(-1) && x.work > 100000 && !best) return x.work + 1e9;
+        return x.work + (many ? Math.max(0, x.q[0].items()[0].cost - fastest) * 5000 : 0);
+      };
       for (const x of roots.values()) if (live(x) && (!R || load(x) < load(R))) R = x;
       if (!R) return null;
       const h = R.q[R.turn++ % 3];
@@ -1772,39 +1875,46 @@ function solveSplit(L, opt = {}) {
   const capTicks = () => (best ? best.ticks - 1 : Infinity);
   const makeNode = (plans) => ({ plans, cost: Math.max(...plans.map((pl) => pl.ticks)), h: clashes(plans), bans: plans.reduce((t, pl) => t + pl.spec.tileBan.size, 0), id: ids++ });
 
-  if (opt.debug) Object.assign(opt.debug, { stats: () => ({ plannedStates, lastStates, respondStates }), respond, world, plan, finishPlan, conflict, blankSpec, GJ, violates, violatesAfter });
+  if (opt.debug) Object.assign(opt.debug, { stats: () => ({ plannedStates, lastStates, respondStates }), respond, world, plan, finishPlan, conflict, blankSpec, GJ, violates, violatesAfter, baseSpec, edgeAt });
   if (opt.noSearch) return null;
-  // Starting points. When there are few ways to share the loose atoms out
+  if (exitUse.some((u) => !u.size)) return { type: "none", nodes: 0, split: true, planned, plannedStates, responds, respondStates };
+  // Starting points. When the ways to share the loose atoms out can be listed
   // (each start's share has to be able to complete its molecule), there is one
   // per way, with every atom owned, so no world holds atoms it won't take.
   // Otherwise there is one, where every start may take any atom and who owns
   // what is settled clash by clash.
-  const shares = [];
-  if (Math.pow(P, loose.length) <= 4096) {
-    const owner = new Array(loose.length);
+  const MAX_SHARES = 2000;
+  const shares = [], undecided = loose.filter((y) => !owned.has(y));
+  if (Math.pow(P, undecided.length) <= 300000) {
+    const owner = new Map(owned);
     const go = (k) => {
-      if (shares.length > 64) return;
-      if (k === loose.length) {
+      if (shares.length > MAX_SHARES) return;
+      if (k === undecided.length) {
         for (let m = 0; m < P; m++) {
-          const vals = loose.filter((_, i) => owner[i] === m).map((y) => L.valence[y]);
+          const vals = loose.filter((y) => owner.get(y) === m).map((y) => L.valence[y]);
           if (!completes(L.valence[m], [], vals)) return;
         }
-        shares.push(owner.slice());
+        shares.push(loose.map((y) => owner.get(y)));
         return;
       }
-      for (let m = 0; m < P; m++) { owner[k] = m; go(k + 1); }
+      for (let m = 0; m < P; m++) { owner.set(undecided[k], m); go(k + 1); }
     };
     go(0);
   }
-  if (shares.length && shares.length <= 64) {
+  // With many shares, most can't work and the time has to go round, so each
+  // gets small budgets and the ones with the fastest plans go first.
+  many = shares.length > 64;
+  const shareBudget = many ? 3000 : maxStates, branchBudget = many ? 8000 : 30000;
+  const respondLimit = opt.respondLimit || (many ? 30000 : 300000);
+  if (shares.length && shares.length <= MAX_SHARES) {
     // The open start (anyone may take anything) too, with a head start: it
     // often finds a first answer fastest.
-    if (opt.open !== false) push({ share: null, root: -1, cost: 0, h: 0, bans: 0, dive: 0, id: ids++ });
-    shares.forEach((own, r) => push({ share: own, root: r, cost: 0, h: 0, bans: 0, dive: 0, id: ids++ }));
+    if (opt.open !== false) push({ share: null, budget: shareBudget, root: -1, cost: 0, h: 0, bans: 0, dive: 0, id: ids++ });
+    shares.forEach((own, r) => push({ share: own, budget: shareBudget, root: r, cost: 0, h: 0, bans: 0, dive: 0, id: ids++ }));
   } else {
     const rootPlans = [];
     for (let m = 0; m < P; m++) {
-      const pl = plan(m, blankSpec(), avoidOf(rootPlans, m));
+      const pl = plan(m, baseSpec(m), avoidOf(rootPlans, m));
       if (!pl) return { type: hitLimit ? "limit" : "none", nodes: 0, split: true, planned, plannedStates, responds, respondStates };
       rootPlans.push(pl);
     }
@@ -1836,14 +1946,25 @@ function solveSplit(L, opt = {}) {
     if (!node) break;
     last = node; lastSpent = plannedStates + respondStates;
     if (node.share !== undefined) {
-      const plans = [];
-      for (let m = 0; m < P && plans.length === m; m++) {
-        const spec = blankSpec();
+      const plans = [], more = [];
+      for (let m = 0; m < P && plans.length + more.length === m; m++) {
+        const spec = baseSpec(m);
         if (node.share) loose.forEach((y, i) => (node.share[i] === m ? spec.req : spec.forbid).add(y));
-        const pl = plan(m, spec, avoidOf(plans, m));
-        if (pl) plans.push(pl);
+        const pl = plan(m, spec, avoidOf(plans, m), node.budget);
+        if (pl === OVER) more.push(m); else if (pl) plans.push(pl);
       }
-      if (plans.length === P) push({ ...makeNode(plans), dive: ++family * 64, root: node.root });
+      // A plan ran out of its budget: this share comes up again with a larger one.
+      if (more.length) {
+        // (Its next budget counts as work now, so untried shares come first.)
+        const budget = Math.min(maxStates, node.budget * 4);
+        if (plans.length + more.length === P) { push({ ...node, id: ids++, taken: false, budget }); rootOf(node.root).work += budget; }
+        continue;
+      }
+      if (plans.length === P) {
+        const first = makeNode(plans);
+        if (node.share) fastest = Math.min(fastest, first.cost);
+        push({ ...first, dive: ++family * 64, root: node.root });
+      }
       continue;
     }
     if (node.wait) {
@@ -1856,9 +1977,12 @@ function solveSplit(L, opt = {}) {
     if (L.maxLen && node.cost > L.maxLen) break;
     const br = conflict(node.plans);
     if (opt.log) opt.log(node, br);
-    if (br === null) { found(node.plans.map((pl) => pl.path)); continue; }
+    if (br === null) { found(node.plans.map((pl) => pl.path)); if (opt.first) break; continue; }
     // Try each start in the clash against the others' plans as they are.
-    for (const m of br.dyn || new Set(br.flat().map(([x]) => x))) { const full = respond(m, node.plans); if (full) found(full); }
+    for (const m of br.dyn || new Set(br.flat().map(([x]) => x))) {
+      const full = respond(m, node.plans);
+      if (full) { found(full); if (opt.first) return result(best.full); }
+    }
     const fam = ++family;
     for (const [bi, branch] of br.entries()) {
       const plans = node.plans.slice(), dive = fam * 64 - bi;
@@ -1866,7 +1990,7 @@ function solveSplit(L, opt = {}) {
       // A branch changing one start first plans it on a small budget; if that
       // runs out, the branch waits in the queue (behind its cheaper siblings)
       // and gets a larger budget when it comes up.
-      const budget = branch.length === 1 ? Math.min(maxStates, 30000) : maxStates;
+      const budget = branch.length === 1 ? Math.min(maxStates, branchBudget) : maxStates;
       for (const [m, ch] of branch) {
         const old = plans[m].spec;
         const spec = { forbid: new Set(old.forbid), req: new Set(old.req), caps: old.caps.slice(), tileBan: new Set(old.tileBan), exitBan: new Set(old.exitBan), cons: old.cons.slice() };
@@ -1889,12 +2013,13 @@ function solveSplit(L, opt = {}) {
 
 // What the page runs: one start is solved exactly. Several starts get a short
 // exact search first (it proves the fastest answer on easy levels), then the
-// split search if that runs out of states.
-const QUICK_STATES = 300000, QUICK_MS = 5000;
+// split search if that runs out of states. In fast mode (L.fast) the exact
+// search is shorter and the split search stops at its first answer.
+const QUICK_STATES = 300000, QUICK_MS = 5000, FAST_MS = 1000;
 function solveLevel(L, hooks = {}) {
-  const res = solve(L.players > 1 ? { ...L, limit: Math.min(L.limit, QUICK_STATES), deadline: Date.now() + QUICK_MS } : L);
+  const res = solve(L.players > 1 ? { ...L, limit: Math.min(L.limit, QUICK_STATES), deadline: Date.now() + (L.fast ? FAST_MS : QUICK_MS) } : L);
   if (L.players === 1 || res.type !== "limit") return res;
-  return solveSplit(L, { timeLimit: L.timeLimit * 1000, progress: hooks.progress, onBest: hooks.onBest });
+  return solveSplit(L, { timeLimit: L.timeLimit * 1000, first: L.fast, progress: hooks.progress, onBest: hooks.onBest });
 }
 
 return { OFF, DK, makeEngine, solve, solveSplit, solveLevel };
@@ -2157,6 +2282,7 @@ function buildLevel() {
     maxLen: Math.max(0, +$("maxLen").value || 0),
     limit: Math.max(10000, +$("limit").value || 3000000),
     timeLimit: Math.max(5, +$("timeLimit").value || 180),
+    fast: !!$("fast").checked,
   };
 }
 
@@ -2554,6 +2680,7 @@ function showSolution(L, data, secs, stopped = false) {
   const lines = data.paths.map((p, m) => `${P > 1 ? `<span class="swatch" style="background:${PATHC[m]}"></span>` : ""}${p}<br>${[...p].map((d) => ARROW[d]).join("")}`);
   const work = data.split ? `${data.nodes.toLocaleString()} branches, ${secs}s` : `${data.nodes.toLocaleString()} states, ${secs}s`;
   const note = !data.split ? "" : stopped ? "<br>Stopped early: this is the best found so far, and a faster solution may exist."
+    : L.fast ? "<br>Fast mode: this is the first solution found, and a faster one may exist. Turn fast mode off to keep looking."
     : "<br>Found by planning each start separately, so a faster solution may exist.";
   sol.split = !!data.split;
   setStatus(`<b>Solved in ${data.moves} moves${steps}</b> (${work})${note}<div class="solution">${lines.join("<br>")}</div>`, "ok");
